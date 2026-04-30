@@ -1,5 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 void main() {
   runApp(DogCareApp());
@@ -24,6 +27,8 @@ class _HomeScreenState extends State<HomeScreen> {
   DateTime? dob;
   String lastBath = "Not set";
 
+  String? imagePath;
+
   List<String> mealTimes = [];
   List<bool> mealStatus = [];
 
@@ -47,6 +52,7 @@ class _HomeScreenState extends State<HomeScreen> {
       gender = p.getString('gender') ?? "Male";
       breed = p.getString('breed') ?? "Unknown";
       lastBath = p.getString('lastBath') ?? "Not set";
+      imagePath = p.getString('imagePath');
 
       String? dobStr = p.getString('dob');
       if (dobStr != null) dob = DateTime.parse(dobStr);
@@ -81,6 +87,10 @@ class _HomeScreenState extends State<HomeScreen> {
     p.setString('breed', breed);
     p.setString('lastBath', lastBath);
 
+    if (imagePath != null) {
+      p.setString('imagePath', imagePath!);
+    }
+
     if (dob != null) p.setString('dob', dob.toString());
 
     p.setStringList('mealTimes', mealTimes);
@@ -93,18 +103,38 @@ class _HomeScreenState extends State<HomeScreen> {
 
     p.setStringList(
         'vaccines',
-        vaccines
-            .map((e) => "${e['name']}|${e['date']}|${e['done']}")
-            .toList());
+        vaccines.map((e) => "${e['name']}|${e['date']}|${e['done']}").toList());
+  }
+
+  // ---------------- IMAGE PICKER ----------------
+  Future<void> pickImage() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(source: ImageSource.gallery);
+
+    if (picked == null) return;
+
+    final dir = await getApplicationDocumentsDirectory();
+    final newPath = "${dir.path}/${picked.name}";
+
+    final File newImage = await File(picked.path).copy(newPath);
+
+    setState(() {
+      imagePath = newImage.path;
+    });
+
+    saveData();
   }
 
   // ---------------- AGE ----------------
   String getAge() {
     if (dob == null) return "";
     final now = DateTime.now();
-    int months =
-        (now.year - dob!.year) * 12 + (now.month - dob!.month);
-    return "$months months";
+    int years = now.year - dob!.year;
+    if (now.month < dob!.month ||
+        (now.month == dob!.month && now.day < dob!.day)) {
+      years--;
+    }
+    return "$years years";
   }
 
   // ---------------- VACCINES ----------------
@@ -226,14 +256,33 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: EdgeInsets.all(16),
         child: Column(children: [
 
-          // DOG
+          // 🔥 DOG CARD (UPDATED)
           Card(
-            child: ListTile(
-              title: Text(dogName),
-              subtitle: Text(getAge()),
-              trailing: IconButton(
-                icon: Icon(Icons.edit),
-                onPressed: openEditDog,
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  GestureDetector(
+                    onTap: pickImage,
+                    child: CircleAvatar(
+                      radius: 50,
+                      backgroundImage: imagePath != null
+                          ? FileImage(File(imagePath!))
+                          : AssetImage('assets/dog.png')
+                              as ImageProvider,
+                    ),
+                  ),
+                  SizedBox(height: 10),
+                  Text(dogName,
+                      style:
+                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  Text(breed),
+                  Text(getAge()),
+                  IconButton(
+                    icon: Icon(Icons.edit),
+                    onPressed: openEditDog,
+                  )
+                ],
               ),
             ),
           ),

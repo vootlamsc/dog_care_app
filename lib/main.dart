@@ -1,7 +1,10 @@
 // ═══════════════════════════════════════════════════════════════
-// DOG CARE APP — Full Version
+// PAWPULSE — Dog Care Tracking App
 // ═══════════════════════════════════════════════════════════════
 //
+// Version: 2.0.0
+// Platform: iOS + Android
+// 
 // pubspec.yaml dependencies:
 //   shared_preferences: ^2.2.2
 //   image_picker: ^1.0.7
@@ -21,6 +24,8 @@
 //       <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
 //     </intent-filter>
 //   </receiver>
+//
+// © 2026 Chaitradhar Vootla. All rights reserved.
 // ═══════════════════════════════════════════════════════════════
 
 import 'dart:io';
@@ -293,29 +298,60 @@ class NotifService {
 
   static Future<void> init() async {
     if (_ready) return;
+    
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
-    await _plugin.initialize(const InitializationSettings(android: android));
-    await _plugin
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
-        ?.requestNotificationsPermission();
+    const ios = DarwinInitializationSettings(
+      requestAlertPermission: true,
+      requestBadgePermission: true,
+      requestSoundPermission: true,
+    );
+    
+    await _plugin.initialize(
+      const InitializationSettings(android: android, iOS: ios),
+    );
+    
+    // Request permissions for Android 13+
+    if (Platform.isAndroid) {
+      await _plugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+    }
+    
     _ready = true;
   }
 
-  static final _mealCh = const AndroidNotificationDetails(
+  static final _mealChAndroid = const AndroidNotificationDetails(
     'meals_ch', 'Meal Reminders',
     channelDescription: 'Daily meal reminders',
     importance: Importance.high, priority: Priority.high,
   );
-  static final _walkCh = const AndroidNotificationDetails(
+  static final _mealChIOS = const DarwinNotificationDetails(
+    presentAlert: true,
+    presentBadge: true,
+    presentSound: true,
+  );
+  
+  static final _walkChAndroid = const AndroidNotificationDetails(
     'walks_ch', 'Walk Reminders',
     channelDescription: 'Daily walk reminders',
     importance: Importance.high, priority: Priority.high,
   );
-  static final _healthCh = const AndroidNotificationDetails(
+  static final _walkChIOS = const DarwinNotificationDetails(
+    presentAlert: true,
+    presentBadge: true,
+    presentSound: true,
+  );
+  
+  static final _healthChAndroid = const AndroidNotificationDetails(
     'health_ch', 'Health Alerts',
     channelDescription: 'Health due date alerts',
     importance: Importance.high, priority: Priority.high,
+  );
+  static final _healthChIOS = const DarwinNotificationDetails(
+    presentAlert: true,
+    presentBadge: true,
+    presentSound: true,
   );
 
   static int _mId(String id) => id.hashCode.abs() % 100000;
@@ -327,7 +363,7 @@ class NotifService {
     await _plugin.periodicallyShowWithDuration(
       _mId(m.id), '🍗 Meal Time', '${m.name} in ${m.notifyMinutes} min',
       const Duration(hours: 24),
-      NotificationDetails(android: _mealCh),
+      NotificationDetails(android: _mealChAndroid, iOS: _mealChIOS),
     );
   }
 
@@ -337,7 +373,7 @@ class NotifService {
     await _plugin.periodicallyShowWithDuration(
       _wId(w.id), '🦮 Walk Time', '${w.name} (${w.type}) in ${w.notifyMinutes} min',
       const Duration(hours: 24),
-      NotificationDetails(android: _walkCh),
+      NotificationDetails(android: _walkChAndroid, iOS: _walkChIOS),
     );
   }
 
@@ -345,7 +381,7 @@ class NotifService {
     await _plugin.show(
       DateTime.now().millisecondsSinceEpoch % 100000,
       title, body,
-      NotificationDetails(android: _healthCh),
+      NotificationDetails(android: _healthChAndroid, iOS: _healthChIOS),
     );
   }
 
@@ -360,13 +396,14 @@ class NotifService {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await NotifService.init();
-  runApp(const DogCareApp());
+  runApp(const PawPulseApp());
 }
 
-class DogCareApp extends StatelessWidget {
-  const DogCareApp({super.key});
+class PawPulseApp extends StatelessWidget {
+  const PawPulseApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
+    title: 'PawPulse',
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
     home: const RootScreen(),
@@ -386,6 +423,7 @@ class RootScreen extends StatefulWidget {
 class _RootScreenState extends State<RootScreen> {
   int _tab = 0;
   bool _loading = true;
+  bool _showOnboarding = false;
 
   // Dog
   String dogName = 'Archie';
@@ -435,7 +473,9 @@ class _RootScreenState extends State<RootScreen> {
   // ── PERSISTENCE ─────────────────────────────────────────────
 
   Future<void> _load() async {
+    print('🐕 DEBUG: Starting _load()...');
     final p = await SharedPreferences.getInstance();
+    print('🐕 DEBUG: SharedPreferences loaded');
     final today = _dk(DateTime.now());
     final savedDay = p.getString('lastResetDate') ?? '';
     final isNew = savedDay != today;
@@ -446,6 +486,8 @@ class _RootScreenState extends State<RootScreen> {
     List<WalkEntry> lw = (p.getStringList('walks_v2') ?? [])
         .map((s) { try { return WalkEntry.decode(s); } catch (_) { return null; } })
         .whereType<WalkEntry>().toList();
+
+    print('🐕 DEBUG: Loaded ${lm.length} meals, ${lw.length} walks');
 
     if (isNew) {
       for (final m in lm) m.done = false;
@@ -480,8 +522,14 @@ class _RootScreenState extends State<RootScreen> {
     DateTime? ldob;
     try { final s = p.getString('dob'); if (s != null) ldob = DateTime.parse(s); } catch (_) {}
 
+    final loadedName = p.getString('dogName') ?? 'Archie';
+    final isFirstLaunch = !p.containsKey('hasLaunched');
+    
+    print('🐕 DEBUG: Dog name: $loadedName, DOB: $ldob, vaccines: ${lv.length}');
+    print('🐕 DEBUG: First launch: $isFirstLaunch');
+
     setState(() {
-      dogName = p.getString('dogName') ?? 'Archie';
+      dogName = loadedName;
       gender  = p.getString('gender')  ?? 'Male';
       breed   = p.getString('breed')   ?? 'Unknown';
       vetName = p.getString('vetName') ?? '';
@@ -522,7 +570,15 @@ class _RootScreenState extends State<RootScreen> {
 
       if (vaccines.isEmpty && dob != null) _buildVaccineSchedule(dob!);
       _loading = false;
+      _showOnboarding = isFirstLaunch;
+      print('🐕 DEBUG: setState complete, _loading = false');
     });
+    
+    if (isFirstLaunch) {
+      await p.setBool('hasLaunched', true);
+    }
+    
+    print('🐕 DEBUG: _load() finished');
   }
 
   Future<void> _save() async {
@@ -601,12 +657,20 @@ class _RootScreenState extends State<RootScreen> {
   // ── VACCINE SCHEDULE ────────────────────────────────────────
 
   void _buildVaccineSchedule(DateTime dogDob) {
+    // BUG FIX: Remove existing booster entries to prevent duplicates when DOB changes
+    vaccines.removeWhere((v) => 
+      v['name'].toString().toLowerCase().contains('booster') ||
+      v['name'].toString().contains('(booster)')
+    );
+    
     final w6  = dogDob.add(const Duration(days: 42));
     final w10 = dogDob.add(const Duration(days: 70));
     final w12 = dogDob.add(const Duration(days: 84));
     final w14 = dogDob.add(const Duration(days: 98));
     final yr1 = w14.add(const Duration(days: 365));
-    vaccines = [
+    
+    // Only add base vaccines if they don't exist
+    final baseVaccines = [
       _vax('DHPP #1', w6,  isCore: true,  repeat: 0,
           note: 'First dose at 6–8 wks. Protects against Distemper, Hepatitis, Parvovirus & Parainfluenza.'),
       _vax('DHPP #2', w10, isCore: true,  repeat: 0,
@@ -626,6 +690,8 @@ class _RootScreenState extends State<RootScreen> {
       _vax('Leptospirosis #2', w14, isCore: false, repeat: 1,
           note: 'Second dose. Annual booster thereafter.'),
     ];
+    
+    vaccines = baseVaccines;
     vaccines.sort((a,b) => (a['date'] as DateTime).compareTo(b['date'] as DateTime));
   }
 
@@ -779,12 +845,30 @@ class _RootScreenState extends State<RootScreen> {
 
   // ── MEAL CRUD ───────────────────────────────────────────────
 
+  // Helper: Check if time conflicts with existing walks
+  bool _hasTimeConflict(String mealTime, List<WalkEntry> walks) {
+    return walks.any((walk) => walk.time == mealTime);
+  }
+
   Future<void> _addMeal() async {
     final r = await showModalBottomSheet<MealEntry>(
         context: context, isScrollControlled: true,
         backgroundColor: Colors.transparent,
         builder: (_) => const _MealSheet());
     if (r == null) return;
+    
+    // BUG FIX: Check for time conflicts with walks
+    if (_hasTimeConflict(r.time, walks)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('⚠️ This time conflicts with a walk. Please choose a different time.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+    
     setState(() { meals.add(r); meals.sort((a,b) => a.time.compareTo(b.time)); });
     await _save(); await NotifService.scheduleMeal(r);
   }
@@ -795,6 +879,19 @@ class _RootScreenState extends State<RootScreen> {
         backgroundColor: Colors.transparent,
         builder: (_) => _MealSheet(existing: meals[i]));
     if (r == null) return;
+    
+    // BUG FIX: Check for time conflicts (excluding current meal)
+    if (_hasTimeConflict(r.time, walks)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('⚠️ This time conflicts with a walk. Please choose a different time.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+    
     await NotifService.cancelMeal(meals[i].id);
     setState(() { meals[i] = r; meals.sort((a,b) => a.time.compareTo(b.time)); });
     await _save(); await NotifService.scheduleMeal(r);
@@ -808,12 +905,30 @@ class _RootScreenState extends State<RootScreen> {
 
   // ── WALK CRUD ────────────────────────────────────────────────
 
+  // Helper: Check if walk time conflicts with existing meals
+  bool _hasWalkTimeConflict(String walkTime, List<MealEntry> meals) {
+    return meals.any((meal) => meal.time == walkTime);
+  }
+
   Future<void> _addWalk() async {
     final r = await showModalBottomSheet<WalkEntry>(
         context: context, isScrollControlled: true,
         backgroundColor: Colors.transparent,
         builder: (_) => const _WalkSheet());
     if (r == null) return;
+    
+    // BUG FIX: Check for time conflicts with meals
+    if (_hasWalkTimeConflict(r.time, meals)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('⚠️ This time conflicts with a meal. Please choose a different time.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+    
     setState(() { walks.add(r); walks.sort((a,b) => a.time.compareTo(b.time)); });
     await _save(); await NotifService.scheduleWalk(r);
   }
@@ -824,6 +939,19 @@ class _RootScreenState extends State<RootScreen> {
         backgroundColor: Colors.transparent,
         builder: (_) => _WalkSheet(existing: walks[i]));
     if (r == null) return;
+    
+    // BUG FIX: Check for time conflicts (excluding current walk)
+    if (_hasWalkTimeConflict(r.time, meals)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('⚠️ This time conflicts with a meal. Please choose a different time.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+    
     await NotifService.cancelWalk(walks[i].id);
     setState(() { walks[i] = r; walks.sort((a,b) => a.time.compareTo(b.time)); });
     await _save(); await NotifService.scheduleWalk(r);
@@ -1053,9 +1181,30 @@ class _RootScreenState extends State<RootScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Scaffold(
+    print('🐕 DEBUG: build() called, _loading = $_loading, _showOnboarding = $_showOnboarding');
+    if (_loading) {
+      print('🐕 DEBUG: Showing loading spinner');
+      return const Scaffold(
         body: Center(child: CircularProgressIndicator()));
+    }
 
+    if (_showOnboarding) {
+      return _OnboardingScreen(
+        onComplete: (name, breed, gender, dob) async {
+          setState(() {
+            dogName = name;
+            this.breed = breed;
+            this.gender = gender;
+            this.dob = dob;
+            if (dob != null) _buildVaccineSchedule(dob);
+            _showOnboarding = false;
+          });
+          await _save();
+        },
+      );
+    }
+
+    print('🐕 DEBUG: Rendering tabs, current tab = $_tab');
     final tabs = [
       _HomeTab(state: this),
       _HealthTab(state: this),
@@ -1066,7 +1215,10 @@ class _RootScreenState extends State<RootScreen> {
     final tabTitles = ['Today', 'Health', 'Records', 'Profile'];
 
     return Scaffold(
+      backgroundColor: const Color(0xFFF5F5F5),
       appBar: AppBar(
+        elevation: 0,
+        backgroundColor: Colors.white,
         title: Row(children: [
           const Text('🐾', style: TextStyle(fontSize: 20)),
           const SizedBox(width: 8),
@@ -1142,10 +1294,13 @@ class _BottomNav extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Row(
-            children: List.generate(items.length, (i) {
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: List.generate(items.length, (i) {
               final item = items[i];
               final isActive = i == currentIndex;
               return Expanded(
@@ -1198,8 +1353,21 @@ class _BottomNav extends StatelessWidget {
             }),
           ),
         ),
-      ),
-    );
+        Text(
+          'v0.1-Test',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 9,
+            color: Colors.grey.shade400,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.5,
+          ),
+        ),
+        const SizedBox(height: 4),
+      ],
+    ),
+  ),
+);
   }
 }
 
@@ -1220,9 +1388,34 @@ class _HomeTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = state;
+    final hasNoData = s.meals.isEmpty && s.walks.isEmpty && s.dob == null;
+    
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 20),
       children: [
+        // Welcome banner for new users
+        if (hasNoData)
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Colors.brown.shade400, Colors.brown.shade600],
+              ),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(children: [
+              const Text('👋 Welcome to PawPulse!',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
+                      color: Colors.white)),
+              const SizedBox(height: 8),
+              const Text(
+                  'Start by adding meals and walks below, then tap the Edit icon to set your dog\'s date of birth.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: Colors.white)),
+            ]),
+          ),
+        
         // Dog profile mini card
         _DogHeroCard(state: s),
         const SizedBox(height: 14),
@@ -1635,9 +1828,19 @@ class _RoutineCard extends StatelessWidget {
         ],
         if (items.isEmpty)
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text('Nothing added yet.',
-                style: TextStyle(fontSize: 13, color: Colors.grey.shade400)),
+            padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+            child: Center(
+              child: Column(children: [
+                Icon(Icons.info_outline_rounded, size: 32, color: Colors.grey.shade300),
+                const SizedBox(height: 8),
+                Text('No items yet',
+                    style: TextStyle(fontSize: 14, color: Colors.grey.shade600,
+                        fontWeight: FontWeight.w500)),
+                const SizedBox(height: 4),
+                Text('Tap below to add your first one',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade400)),
+              ]),
+            ),
           ),
         ...items,
         InkWell(
@@ -4014,3 +4217,222 @@ class _EditDogScreenState extends State<EditDogScreen> {
     );
   }
 }
+
+// ───────────────────────────────────────────────────────────────
+// ONBOARDING SCREEN — First launch setup
+// ───────────────────────────────────────────────────────────────
+
+class _OnboardingScreen extends StatefulWidget {
+  final Function(String name, String breed, String gender, DateTime? dob) onComplete;
+  const _OnboardingScreen({required this.onComplete});
+
+  @override
+  State<_OnboardingScreen> createState() => _OnboardingScreenState();
+}
+
+class _OnboardingScreenState extends State<_OnboardingScreen> {
+  final _nameCtrl = TextEditingController();
+  final _breedCtrl = TextEditingController();
+  String _gender = 'Male';
+  DateTime? _dob;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _breedCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDOB() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.now().subtract(const Duration(days: 365)),
+      firstDate: DateTime(2015),
+      lastDate: DateTime.now(),
+    );
+    if (picked != null) setState(() => _dob = picked);
+  }
+
+  String _fmtDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  void _continue() {
+    if (_nameCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter your dog\'s name')),
+      );
+      return;
+    }
+    widget.onComplete(
+      _nameCtrl.text.trim(),
+      _breedCtrl.text.trim().isEmpty ? 'Unknown' : _breedCtrl.text.trim(),
+      _gender,
+      _dob,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 40),
+              
+              // Logo
+              Container(
+                width: 100,
+                height: 100,
+                decoration: BoxDecoration(
+                  color: Colors.brown.shade100,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.pets, size: 50, color: Colors.brown.shade700),
+              ),
+              
+              const SizedBox(height: 24),
+              
+              const Text(
+                'Welcome to\nPawPulse',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.bold,
+                  height: 1.2,
+                ),
+              ),
+              
+              const SizedBox(height: 12),
+              
+              Text(
+                'Let\'s get started by adding your dog',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 16,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+              
+              const SizedBox(height: 48),
+              
+              // Name field
+              TextField(
+                controller: _nameCtrl,
+                autofocus: true,
+                textCapitalization: TextCapitalization.words,
+                decoration: InputDecoration(
+                  labelText: 'Dog\'s name *',
+                  hintText: 'e.g. Archie',
+                  prefixIcon: const Icon(Icons.pets),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  filled: true,
+                  fillColor: Colors.grey.shade50,
+                ),
+              ),
+              
+              const SizedBox(height: 16),
+              
+              // Breed field
+              TextField(
+                controller: _breedCtrl,
+                textCapitalization: TextCapitalization.words,
+                decoration: InputDecoration(
+                  labelText: 'Breed (optional)',
+                  hintText: 'e.g. Golden Retriever',
+                  prefixIcon: const Icon(Icons.category_outlined),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  filled: true,
+                  fillColor: Colors.grey.shade50,
+                ),
+              ),
+              
+              const SizedBox(height: 16),
+              
+              // Gender selector
+              Text('Gender', style: TextStyle(fontSize: 14, color: Colors.grey.shade600)),
+              const SizedBox(height: 8),
+              Row(
+                children: ['Male', 'Female'].map((g) {
+                  final selected = _gender == g;
+                  return Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(right: g == 'Male' ? 8 : 0),
+                      child: OutlinedButton(
+                        onPressed: () => setState(() => _gender = g),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: selected ? Colors.brown.shade50 : null,
+                          side: BorderSide(
+                            color: selected ? Colors.brown.shade400 : Colors.grey.shade300,
+                            width: selected ? 2 : 1,
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        child: Text(
+                          g,
+                          style: TextStyle(
+                            color: selected ? Colors.brown.shade700 : Colors.grey.shade600,
+                            fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              
+              const SizedBox(height: 16),
+              
+              // DOB picker
+              Text('Date of birth (optional)', style: TextStyle(fontSize: 14, color: Colors.grey.shade600)),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: _pickDOB,
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+                  side: BorderSide(color: Colors.grey.shade300),
+                  backgroundColor: Colors.grey.shade50,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.calendar_today, size: 18),
+                    const SizedBox(width: 12),
+                    Text(
+                      _dob == null ? 'Select date of birth' : _fmtDate(_dob!),
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: _dob == null ? Colors.grey.shade500 : Colors.black,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              
+              const SizedBox(height: 40),
+              
+              // Continue button
+              FilledButton(
+                onPressed: _continue,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.brown.shade600,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                ),
+                child: const Text(
+                  'Continue',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+

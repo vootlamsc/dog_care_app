@@ -32,6 +32,8 @@ dependencies:
   path_provider: ^2.1.2
   shared_preferences: ^2.2.2
   flutter_local_notifications: ^17.0.0
+  sqflite: ^2.3.0
+  path: ^1.8.3
   timezone: ^0.9.4
   flutter:
     sdk: flutter
@@ -66,6 +68,7 @@ flutter:
 
   assets:
     - assets/dog.png
+    - assets/database/dog_food.db
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
